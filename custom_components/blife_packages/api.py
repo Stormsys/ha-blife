@@ -1,6 +1,7 @@
 """Client for the BLife (Spike platform) API.
 
-Auth:     POST {AUTH_BASE_URL}/api/login-user  {"email", "password"} -> {"value": <JWT>}
+Auth:     POST {AUTH_BASE_URL}/api/login-user  {"email", "password"}
+          -> {"value": {"token": <JWT>, "type": "Bearer", "expiresOn": ...}}
 Clients:  GET  {AUTH_BASE_URL}/api/user-access -> which client API host the account uses
 Packages: POST https://api-{host}/query  (GraphQL `packages` query)
 Detail:   GET  https://api-{host}/mobile/v1/delivery/{id}
@@ -103,7 +104,9 @@ class BLifeApiClient:
         except aiohttp.ClientError as err:
             raise BLifeConnectionError(f"Login failed: {err}") from err
 
-        token = (body or {}).get("value")
+        value = (body or {}).get("value")
+        # The live API wraps the JWT: {"value": {"token", "type", "expiresOn"}}.
+        token = value.get("token") if isinstance(value, dict) else value
         if not isinstance(token, str) or not token:
             raise BLifeError("Login response did not contain a token")
 
