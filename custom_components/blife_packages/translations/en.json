@@ -3,23 +3,21 @@
     "step": {
       "user": {
         "title": "BLife Concierge Packages",
-        "description": "Enter your BLife credentials and device ID to connect your concierge packages service.",
+        "description": "Enter the email and password you use to sign in to the BLife app.",
         "data": {
-          "username": "Username",
-          "password": "Password",
-          "device_id": "Device ID"
+          "username": "Email",
+          "password": "Password"
         },
         "data_description": {
-          "username": "Your BLife account email or username",
-          "password": "Your BLife account password",
-          "device_id": "The unique device identifier for your building"
+          "username": "The email address of your BLife account",
+          "password": "Your BLife account password"
         }
       },
       "reauth_confirm": {
         "title": "Reauthenticate BLife",
-        "description": "Please re-enter your credentials to reconnect.",
+        "description": "BLife rejected the saved login (BLife moved to a new system in December 2026). Enter the email and password you use in the BLife app.",
         "data": {
-          "username": "Username",
+          "username": "Email",
           "password": "Password"
         }
       }
@@ -30,7 +28,7 @@
       "unknown": "Unexpected error occurred"
     },
     "abort": {
-      "already_configured": "This device is already configured",
+      "already_configured": "This BLife account is already configured",
       "reauth_successful": "Reauthentication successful"
     }
   },
@@ -45,4 +43,3 @@
     }
   }
 }
-

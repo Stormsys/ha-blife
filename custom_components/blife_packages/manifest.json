@@ -8,7 +8,7 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/diogo/blife-packages/issues",
   "requirements": ["aiohttp>=3.8.0"],
-  "version": "1.0.0",
+  "version": "2.0.0",
   "icon": "icon.png"
 }
 

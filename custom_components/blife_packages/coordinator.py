@@ -7,22 +7,37 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-import aiohttp
-
-from homeassistant.config_entries import ConfigEntryAuthFailed
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .api import BLifeApiClient, BLifeAuthError, BLifeError
 from .const import (
-    API_BASE_URL,
-    CONF_DEVICE_ID,
+    CONF_FIRSTNAME,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    STATUS_ARCHIVED,
+    STATUS_COLLECTED,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Only "pending" has been seen for waiting packages, so treat anything that is not
+# finished as waiting rather than silently missing a differently named status.
+FINISHED_STATUSES = frozenset({STATUS_COLLECTED, STATUS_ARCHIVED})
+
+
+def parse_datetime(value: Any) -> datetime | None:
+    """Parse an ISO 8601 timestamp from the API."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -30,32 +45,47 @@ class Package:
     """Representation of a package."""
 
     package_id: str
-    ref_number: str  # The code used to collect the package
+    ref_number: str  # The package reference shown in the BLife app
     is_collection_required: bool
-    latest_action: str
+    latest_action: str  # The package status: pending, collected or archived
     created_date: datetime | None = None
     latest_action_date: datetime | None = None
     addressed_to_unit: str | None = None
     sender_name: str | None = None
     courier_name: str | None = None
     internal_number: str | None = None
+    access_code: str | None = None  # The code given to the concierge to collect
+    collected_date: datetime | None = None
+    tracking_number: str | None = None
+    locker_description: str | None = None
+
+    @property
+    def is_ready(self) -> bool:
+        """Return True if the package is waiting to be collected."""
+        return self.latest_action not in FINISHED_STATUSES and self.created_date is not None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert package to dictionary for attributes."""
         return {
             "package_id": self.package_id,
             "ref_number": self.ref_number,
-            "code": self.ref_number,  # Alias for compatibility
+            "code": self.access_code or self.ref_number,
+            "access_code": self.access_code,
             "is_collection_required": self.is_collection_required,
             "latest_action": self.latest_action,
             "created_date": self.created_date.isoformat() if self.created_date else None,
             "latest_action_date": (
                 self.latest_action_date.isoformat() if self.latest_action_date else None
             ),
+            "collected_date": (
+                self.collected_date.isoformat() if self.collected_date else None
+            ),
             "addressed_to_unit": self.addressed_to_unit,
             "sender_name": self.sender_name,
             "courier_name": self.courier_name,
             "internal_number": self.internal_number,
+            "tracking_number": self.tracking_number,
+            "locker_description": self.locker_description,
         }
 
 
@@ -68,17 +98,51 @@ class BLifePackagesData:
     last_updated: datetime | None = None
 
     @property
+    def ready_packages(self) -> list[Package]:
+        """Return the packages waiting to be collected."""
+        return [p for p in self.packages if p.is_ready]
+
+    @property
     def packages_ready_to_collect(self) -> int:
         """Return count of packages ready to collect."""
-        return len([
-            p for p in self.packages
-            if p.latest_action != "collected" and p.created_date is not None
-        ])
+        return len(self.ready_packages)
 
     @property
     def packages_list(self) -> list[dict[str, Any]]:
         """Return list of packages as dictionaries."""
         return [p.to_dict() for p in self.packages]
+
+
+def build_package(node: dict[str, Any], detail: dict[str, Any], fields: dict[str, str]) -> Package:
+    """Build a Package from a list node plus (optional) detail record."""
+    status = str(detail.get("status") or node.get("status") or "unknown").lower()
+    if detail.get("isArchived"):
+        status = STATUS_ARCHIVED
+    created = parse_datetime(detail.get("createdDate") or node.get("createdDate"))
+    collected = parse_datetime(detail.get("collectedDate") or node.get("collectedDate"))
+
+    custom: dict[str, Any] = {}
+    for value in detail.get("customFieldValues") or []:
+        name = fields.get(value.get("customFieldId", ""))
+        if name:
+            custom[name] = value.get("value")
+
+    reference = detail.get("reference", node.get("reference"))
+    unit = detail.get("unit") or {}
+    return Package(
+        package_id=str(node.get("id") or detail.get("id") or ""),
+        ref_number="" if reference is None else str(reference),
+        is_collection_required=status not in FINISHED_STATUSES,
+        latest_action=status,
+        created_date=created,
+        latest_action_date=collected or created,
+        collected_date=collected,
+        addressed_to_unit=unit.get("unitNumber"),
+        courier_name=custom.get("courierName"),
+        tracking_number=custom.get("trackingNo"),
+        locker_description=custom.get("lockerDescription"),
+        access_code=detail.get("accessCode"),
+    )
 
 
 class BLifePackagesCoordinator(DataUpdateCoordinator[BLifePackagesData]):
@@ -99,152 +163,35 @@ class BLifePackagesCoordinator(DataUpdateCoordinator[BLifePackagesData]):
             update_interval=DEFAULT_SCAN_INTERVAL,
             config_entry=config_entry,
         )
-        self.username = config_entry.data[CONF_USERNAME]
-        self.password = config_entry.data[CONF_PASSWORD]
-        self.device_id = config_entry.data[CONF_DEVICE_ID]
-        self.firstname = config_entry.data.get("firstname", "User")
-        self._token = config_entry.data.get("token")
+        self.firstname = config_entry.data.get(CONF_FIRSTNAME, "User")
+        self.client = BLifeApiClient(
+            async_get_clientsession(hass),
+            config_entry.data[CONF_USERNAME],
+            config_entry.data[CONF_PASSWORD],
+        )
+        self._fields: dict[str, str] | None = None
 
     async def _async_update_data(self) -> BLifePackagesData:
         """Fetch data from API."""
         try:
             return await self._fetch_packages_data()
-        except Exception as err:
+        except BLifeAuthError as err:
+            raise ConfigEntryAuthFailed(
+                "BLife rejected the saved email or password"
+            ) from err
+        except BLifeError as err:
             raise UpdateFailed(f"Error fetching packages data: {err}") from err
 
     async def _fetch_packages_data(self) -> BLifePackagesData:
-        """Fetch packages data from the BLife API."""
-        # Re-authenticate if we don't have a token
-        if not self._token:
-            await self._authenticate()
+        """Fetch packages, with full details for the ones still waiting."""
+        nodes = await self.client.async_get_packages()
 
-        headers = {
-            "Host": "api-community.ballymorelife.com",
-            "Accept": "application/json, text/plain, */*",
-            "Authorization": f"Bearer {self._token}",
-            "Sec-Fetch-Site": "cross-site",
-            "Accept-Language": "en-GB,en;q=0.9",
-            "Sec-Fetch-Mode": "cors",
-            "App-Path": "typeID:my-deliveries, appID:my-deliveries",
-            "Origin": "app://localhost",
-            "DeviceID": self.device_id,
-            "Authorization-Type": "Bearer",
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-            "Sec-Fetch-Dest": "empty",
-        }
-
-        url = f"{API_BASE_URL}/my-deliveries/data-query/packages?$top=25&$skip=0&$orderBy=refNumber%20desc"
-
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(url, headers=headers) as response:
-                    if response.status == 401:
-                        # Token expired, try to re-authenticate once
-                        _LOGGER.warning("Token expired, re-authenticating...")
-                        await self._authenticate()
-                        headers["Authorization"] = f"Bearer {self._token}"
-                        async with session.get(url, headers=headers) as retry_response:
-                            if retry_response.status == 401:
-                                raise ConfigEntryAuthFailed(
-                                    "Authentication failed. Please reconfigure the integration."
-                                )
-                            if retry_response.status != 200:
-                                raise UpdateFailed(
-                                    f"API returned {retry_response.status}"
-                                )
-                            data = await retry_response.json()
-                    elif response.status != 200:
-                        raise UpdateFailed(f"API returned {response.status}: {await response.text()}")
-                    else:
-                        data = await response.json()
-
-                    return self._parse_packages_response(data)
-        except ConfigEntryAuthFailed:
-            raise
-        except aiohttp.ClientError as err:
-            raise UpdateFailed(f"Connection error: {err}") from err
-
-    async def _authenticate(self) -> None:
-        """Authenticate and get a new token."""
-        headers = {
-            "Host": "api-community.ballymorelife.com",
-            "App-Path": "typeID:sign-in, appID:sign-in",
-            "Accept": "application/json, text/plain, */*",
-            "Sec-Fetch-Site": "cross-site",
-            "Accept-Language": "en-GB,en;q=0.9",
-            "Sec-Fetch-Mode": "cors",
-            "Content-Type": "application/json;charset=utf-8",
-            "Origin": "app://localhost",
-            "DeviceID": self.device_id,
-            "Authorization-Type": "Bearer",
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-            "Sec-Fetch-Dest": "empty",
-        }
-
-        login_data = {
-            "UserName": self.username,
-            "Password": self.password,
-            "RememberMe": True,
-            "device": {
-                "uuid": self.device_id,
-                "model": "HomeAssistant",
-                "version": "1.0",
-                "manufacturer": "HomeAssistant",
-                "serial": "unknown",
-                "platform": "homeassistant",
-                "appPackageId": "com.homeassistant.blife",
-                "appVersion": "1.0.0",
-                "platformTag": 1,
-                "screenLock": True,
-            },
-        }
-
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                f"{API_BASE_URL}/account/login",
-                headers=headers,
-                json=login_data,
-            ) as response:
-                if response.status == 401:
-                    raise ConfigEntryAuthFailed("Invalid credentials")
-                if response.status != 200:
-                    raise UpdateFailed(f"Login failed with status {response.status}")
-
-                token = response.headers.get("U-Set-Token")
-                if not token:
-                    raise UpdateFailed("No token received from login")
-                
-                self._token = token
-                _LOGGER.debug("Successfully authenticated and obtained new token")
-
-    def _parse_packages_response(self, data: dict[str, Any]) -> BLifePackagesData:
-        """Parse the API response into BLifePackagesData."""
-        packages = []
-        package_list = data.get("list", [])
-
-        for pkg_data in package_list:
-            # Parse dates from timestamp (milliseconds)
-            created_date = None
-            if created_ms := pkg_data.get("createdDateModel", {}).get("ms"):
-                created_date = datetime.fromtimestamp(created_ms / 1000)
-
-            latest_action_date = None
-            if action_ms := pkg_data.get("latestActionDateModel", {}).get("ms"):
-                latest_action_date = datetime.fromtimestamp(action_ms / 1000)
-
-            package = Package(
-                package_id=pkg_data.get("id", ""),
-                ref_number=pkg_data.get("refNumber", ""),
-                is_collection_required=pkg_data.get("isCollectionRequired", False),
-                latest_action=pkg_data.get("latestAction", "unknown"),
-                created_date=created_date,
-                latest_action_date=latest_action_date,
-                addressed_to_unit=pkg_data.get("addressedToUnitNumber"),
-                sender_name=pkg_data.get("senderName"),
-                courier_name=pkg_data.get("courierName"),
-                internal_number=pkg_data.get("internalNumber"),
-            )
-            packages.append(package)
+        packages: list[Package] = []
+        for node in nodes:
+            detail: dict[str, Any] = {}
+            if str(node.get("status", "")).lower() not in FINISHED_STATUSES:
+                detail = await self._async_get_detail(str(node.get("id", "")))
+            packages.append(build_package(node, detail, self._fields or {}))
 
         return BLifePackagesData(
             firstname=self.firstname,
@@ -252,3 +199,19 @@ class BLifePackagesCoordinator(DataUpdateCoordinator[BLifePackagesData]):
             last_updated=datetime.now(),
         )
 
+    async def _async_get_detail(self, package_id: str) -> dict[str, Any]:
+        """Return a package's detail; missing details are not fatal."""
+        if self._fields is None:
+            try:
+                self._fields = await self.client.async_get_delivery_fields()
+            except BLifeAuthError:
+                raise
+            except BLifeError as err:
+                _LOGGER.debug("Could not fetch delivery field names: %s", err)
+        try:
+            return await self.client.async_get_package_detail(package_id)
+        except BLifeAuthError:
+            raise
+        except BLifeError as err:
+            _LOGGER.debug("Could not fetch details for package %s: %s", package_id, err)
+            return {}

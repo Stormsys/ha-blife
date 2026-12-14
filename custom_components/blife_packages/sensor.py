@@ -42,10 +42,7 @@ def get_sensor_descriptions(firstname: str) -> list[BLifePackagesSensorEntityDes
 
     def get_last_package_ref(data: BLifePackagesData) -> str | None:
         """Get the ref number of the most recent uncollected package."""
-        uncollected = [
-            p for p in data.packages
-            if p.latest_action != "collected" and p.created_date is not None
-        ]
+        uncollected = list(data.ready_packages)
         if not uncollected:
             return None
         # Sort by created_date descending (most recent first)
@@ -54,10 +51,7 @@ def get_sensor_descriptions(firstname: str) -> list[BLifePackagesSensorEntityDes
 
     def get_last_package_attrs(data: BLifePackagesData) -> dict[str, Any]:
         """Get attributes for the last package sensor."""
-        uncollected = [
-            p for p in data.packages
-            if p.latest_action != "collected" and p.created_date is not None
-        ]
+        uncollected = list(data.ready_packages)
         if not uncollected:
             return {"last_package": None}
         uncollected.sort(key=lambda p: p.created_date or datetime.min, reverse=True)
@@ -72,11 +66,7 @@ def get_sensor_descriptions(firstname: str) -> list[BLifePackagesSensorEntityDes
             native_unit_of_measurement="packages",
             value_fn=lambda data: data.packages_ready_to_collect,
             extra_state_attributes_fn=lambda data: {
-                ATTR_PACKAGES: [
-                    p.to_dict()
-                    for p in data.packages
-                    if p.latest_action != "collected" and p.created_date is not None
-                ],
+                ATTR_PACKAGES: [p.to_dict() for p in data.ready_packages],
             },
         ),
         BLifePackagesSensorEntityDescription(
@@ -128,11 +118,13 @@ class BLifePackagesSensor(
         """Initialize the sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_unique_id = f"{entry.data[CONF_DEVICE_ID]}_{description.key}"
+        # Entries made before v2.0.0 keep their old device ID so entity IDs stay stable.
+        identifier = entry.data.get(CONF_DEVICE_ID) or entry.unique_id or entry.entry_id
+        self._attr_unique_id = f"{identifier}_{description.key}"
         
         # Create device info for grouping entities
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.data[CONF_DEVICE_ID])},
+            identifiers={(DOMAIN, identifier)},
             name=f"BLife Concierge ({entry.data.get('firstname', 'User')})",
             manufacturer="BLife",
             model="Concierge Packages",

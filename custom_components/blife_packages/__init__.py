@@ -33,6 +33,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate an entry from the old BLife backend (v1) to the Spike backend (v2).
+
+    The email, password, first name and device ID are kept, so entity and device
+    IDs do not change. The old backend's session token is dropped: it is useless
+    against the new API. If the saved username is not the account email, the
+    first refresh fails with an auth error and Home Assistant asks to re-enter it.
+    """
+    if entry.version > 2:
+        # Downgrade from a future version: refuse rather than guess.
+        return False
+
+    if entry.version == 1:
+        data = {k: v for k, v in entry.data.items() if k != "token"}
+        hass.config_entries.async_update_entry(entry, data=data, version=2)
+        _LOGGER.info("Migrated BLife entry %s to version 2", entry.entry_id)
+
+    return True
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
