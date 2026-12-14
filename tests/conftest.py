@@ -96,7 +96,18 @@ FIELDS_RESPONSE = {
 def mock_api(aioclient_mock: AiohttpClientMocker, *, login_status: int = 200) -> None:
     """Register a working BLife API."""
     if login_status == 200:
-        aioclient_mock.post(f"{AUTH}/api/login-user", json={"value": make_token()})
+        aioclient_mock.post(
+            f"{AUTH}/api/login-user",
+            json={
+                "value": {
+                    "token": make_token(),
+                    "type": "Bearer",
+                    "expiresOn": "2027-01-13T12:00:00.0000000+00:00",
+                },
+                "count": 1,
+                "total": 1,
+            },
+        )
     else:
         aioclient_mock.post(
             f"{AUTH}/api/login-user",
