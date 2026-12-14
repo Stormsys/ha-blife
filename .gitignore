@@ -53,3 +53,6 @@ deploy.local.sh
 .env
 .env.local
 
+
+# Local Claude tooling state (machine-written, never commit)
+.claude/handoff/
