@@ -77,7 +77,7 @@ DETAIL_RESPONSE = {
         "customFieldValues": [
             {"id": "x1", "customFieldId": COURIER_FIELD, "value": "Test Courier"},
             {"id": "x2", "customFieldId": TRACKING_FIELD, "value": "TRK000"},
-            {"id": "x3", "customFieldId": LOCKER_FIELD, "value": "Shelf 1"},
+            {"id": "x3", "customFieldId": LOCKER_FIELD, "value": "Blue 5"},
         ],
     },
     "count": 1,

@@ -54,10 +54,16 @@ class Package:
     sender_name: str | None = None
     courier_name: str | None = None
     internal_number: str | None = None
-    access_code: str | None = None  # The code given to the concierge to collect
+    access_code: str | None = None  # The code that unlocks the parcel's locker
     collected_date: datetime | None = None
     tracking_number: str | None = None
     locker_description: str | None = None
+
+    @property
+    def locker_label(self) -> str:
+        """Return "<locker> · <unlock code>", e.g. "Blue 5 · 123456"."""
+        parts = [part for part in (self.locker_description, self.access_code) if part]
+        return " · ".join(parts) or "Locker not assigned yet"
 
     @property
     def is_ready(self) -> bool:
@@ -69,8 +75,10 @@ class Package:
         return {
             "package_id": self.package_id,
             "ref_number": self.ref_number,
-            "code": self.access_code or self.ref_number,
+            "code": self.access_code,
             "access_code": self.access_code,
+            "locker": self.locker_description,
+            "unlock_code": self.access_code,
             "is_collection_required": self.is_collection_required,
             "latest_action": self.latest_action,
             "created_date": self.created_date.isoformat() if self.created_date else None,

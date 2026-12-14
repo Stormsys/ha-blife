@@ -65,14 +65,25 @@ async def test_v1_entry_migrates_and_keeps_entity_ids(
     assert package["latest_action"] == "pending"
     assert package["courier_name"] == "Test Courier"
     assert package["tracking_number"] == "TRK000"
-    assert package["locker_description"] == "Shelf 1"
+    assert package["locker_description"] == "Blue 5"
+    assert package["locker"] == "Blue 5"
+    assert package["unlock_code"] == "123456"
     assert package["addressed_to_unit"] == "TEST - 1.01"
 
     last_ref = registry.async_get_entity_id(
         "sensor", DOMAIN, f"{OLD_DEVICE_ID}_last_package_ref_number"
     )
     assert last_ref is not None
-    assert hass.states.get(last_ref).state == "700002"
+    code_state = hass.states.get(last_ref)
+    assert code_state.state == "Blue 5 · 123456"
+    assert code_state.attributes["parcels"] == [
+        {
+            "locker": "Blue 5",
+            "unlock_code": "123456",
+            "ref_number": "700002",
+            "arrived": "2026-12-13T09:30:00+00:00",
+        }
+    ]
 
 
 async def test_new_entry_uses_user_id(

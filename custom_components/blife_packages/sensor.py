@@ -24,7 +24,7 @@ from .const import (
     SENSOR_PACKAGES_COUNT,
     SENSOR_LAST_PACKAGE_REF,
 )
-from .coordinator import BLifePackagesCoordinator, BLifePackagesData
+from .coordinator import BLifePackagesCoordinator, BLifePackagesData, Package
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -40,22 +40,38 @@ class BLifePackagesSensorEntityDescription(SensorEntityDescription):
 def get_sensor_descriptions(firstname: str) -> list[BLifePackagesSensorEntityDescription]:
     """Generate sensor descriptions with dynamic naming based on firstname."""
 
-    def get_last_package_ref(data: BLifePackagesData) -> str | None:
-        """Get the ref number of the most recent uncollected package."""
-        uncollected = list(data.ready_packages)
-        if not uncollected:
-            return None
-        # Sort by created_date descending (most recent first)
-        uncollected.sort(key=lambda p: p.created_date or datetime.min, reverse=True)
-        return uncollected[0].ref_number
+    def newest_ready(data: BLifePackagesData) -> list[Package]:
+        """Return the waiting parcels, newest first."""
+        return sorted(
+            data.ready_packages,
+            key=lambda p: p.created_date or datetime.min,
+            reverse=True,
+        )
 
-    def get_last_package_attrs(data: BLifePackagesData) -> dict[str, Any]:
-        """Get attributes for the last package sensor."""
-        uncollected = list(data.ready_packages)
-        if not uncollected:
-            return {"last_package": None}
-        uncollected.sort(key=lambda p: p.created_date or datetime.min, reverse=True)
-        return {"last_package": uncollected[0].to_dict()}
+    def get_locker_codes(data: BLifePackagesData) -> str | None:
+        """Return "<locker> · <unlock code>" for each waiting parcel."""
+        ready = newest_ready(data)
+        if not ready:
+            return None
+        value = ", ".join(p.locker_label for p in ready)
+        # Home Assistant caps a state at 255 characters.
+        return value if len(value) <= 255 else value[:254] + "…"
+
+    def get_locker_attrs(data: BLifePackagesData) -> dict[str, Any]:
+        """Return per-parcel locker and unlock code; the reference is only here."""
+        ready = newest_ready(data)
+        return {
+            "parcels": [
+                {
+                    "locker": p.locker_description,
+                    "unlock_code": p.access_code,
+                    "ref_number": p.ref_number,
+                    "arrived": p.created_date.isoformat() if p.created_date else None,
+                }
+                for p in ready
+            ],
+            "last_package": ready[0].to_dict() if ready else None,
+        }
 
     return [
         BLifePackagesSensorEntityDescription(
@@ -72,10 +88,10 @@ def get_sensor_descriptions(firstname: str) -> list[BLifePackagesSensorEntityDes
         BLifePackagesSensorEntityDescription(
             key=SENSOR_LAST_PACKAGE_REF,
             translation_key="last_package_ref_number",
-            name=f"{firstname} Last Package Ref",
-            icon="mdi:package-variant",
-            value_fn=get_last_package_ref,
-            extra_state_attributes_fn=get_last_package_attrs,
+            name=f"{firstname} Parcel Lockers",
+            icon="mdi:locker-multiple",
+            value_fn=get_locker_codes,
+            extra_state_attributes_fn=get_locker_attrs,
         ),
     ]
 

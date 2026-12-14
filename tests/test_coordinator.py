@@ -16,7 +16,10 @@ def test_pending_is_ready() -> None:
     """A pending package waits for collection."""
     package = build_package({**NODE, "status": "pending"}, {}, {})
     assert package.is_ready
-    assert package.to_dict()["code"] == "700009"
+    # The reference is not a collection code: without an unlock code, code is empty.
+    assert package.to_dict()["code"] is None
+    assert package.to_dict()["ref_number"] == "700009"
+    assert package.locker_label == "Locker not assigned yet"
 
 
 def test_collected_and_archived_are_not_ready() -> None:
