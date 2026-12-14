@@ -17,7 +17,7 @@ CONF_FIRSTNAME: Final = "firstname"
 AUTH_BASE_URL: Final = "https://auth.spikeglobal.io"
 DEFAULT_API_HOST: Final = "ballymore.spikeglobal.io"
 SPIKE_ORIGIN: Final = "mobile"
-SPIKE_METADATA: Final = "c:ballymore.blife|os:HomeAssistant|av:2.0.0"
+SPIKE_METADATA: Final = "c:ballymore.blife|os:HomeAssistant|av:2.1.0"
 PACKAGES_PAGE_SIZE: Final = 50
 DEFAULT_SCAN_INTERVAL: Final = timedelta(minutes=5)
 

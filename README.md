@@ -67,6 +67,13 @@ After configuration, the integration creates the following sensors:
 - **Attributes**:
   - `packages`: List of ready packages with details
 
+### Parcel Lockers
+- **Unique ID suffix**: `last_package_ref_number` (kept so existing entity IDs do not change)
+- **State**: locker and unlock code of each waiting parcel, newest first, e.g. `Blue 5 · 123456, Red 6 · 654321`; empty when nothing is waiting
+- **Attributes**:
+  - `parcels`: one entry per waiting parcel with `locker`, `unlock_code`, `ref_number`, `arrived`
+  - `last_package`: full details of the newest waiting parcel
+
 ### Packages List
 - **Entity ID**: `sensor.{firstname}_packages_list`
 - **State**: Total number of packages
@@ -79,9 +86,9 @@ After configuration, the integration creates the following sensors:
 
 Each package in the list includes:
 - `package_id`: Unique package identifier
-- `ref_number`: Package reference shown in the BLife app (the state of the "Last Package Ref" sensor)
-- `code`: Pickup code for the concierge (the access code; falls back to `ref_number` if none was issued)
-- `access_code`: Access code issued for collection
+- `ref_number`: Package reference (attribute only; not needed to collect)
+- `locker`: Locker the parcel is in, e.g. `Blue 5`
+- `unlock_code`: Code that opens the locker (also as `code` and `access_code`)
 - `latest_action`: Status: `pending`, `collected` or `archived`
 - `is_collection_required`: `true` while the package is waiting
 - `created_date`, `collected_date`, `latest_action_date`: Timestamps (UTC, ISO 8601)
