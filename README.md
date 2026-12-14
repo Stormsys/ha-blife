@@ -4,7 +4,7 @@ A custom Home Assistant integration for tracking packages at your building's con
 
 ## Features
 
-- **Configuration UI**: Easy setup through Home Assistant's UI with username, password, and device ID
+- **Configuration UI**: Easy setup through Home Assistant's UI with the email and password you use in the BLife app
 - **Async-first**: Built with modern async patterns using DataUpdateCoordinator
 - **Package Count Sensor**: `{firstname}_packages_ready_to_collect` - Shows count of packages waiting for pickup
 - **Package List Sensor**: `{firstname}_packages_list` - Full list of all packages with codes and details
@@ -29,7 +29,7 @@ A custom Home Assistant integration for tracking packages at your building's con
 
 ## Secrets – what not to commit
 
-- **BLife credentials** (username, password, device ID) are only entered in Home Assistant’s UI and stored in HA’s config – they are never in this repo.
+- **BLife credentials** (email and password) are only entered in Home Assistant’s UI and stored in HA’s config – they are never in this repo.
 - **Deploy script**: Do not hardcode your Home Assistant host or SSH user. Use environment variables:
   - `export HA_HOST=192.168.0.117` (or `homeassistant.local`)
   - `export HA_USER=root`
@@ -43,9 +43,19 @@ A custom Home Assistant integration for tracking packages at your building's con
 2. Click **+ Add Integration**
 3. Search for "BLife Concierge Packages"
 4. Enter your credentials:
-   - **Username**: Your BLife account email/username
+   - **Email**: The email you sign in to the BLife app with
    - **Password**: Your BLife account password
-   - **Device ID**: Your building's unique device identifier
+
+## Upgrading from 1.x (BLife's new backend, December 2026)
+
+BLife moved to a new backend (the Spike platform, `auth.spikeglobal.io` and
+`api-ballymore.spikeglobal.io`). Version 2.0.0 talks to the new API.
+
+- Existing setups are migrated in place: entity IDs, unique IDs and the device stay the same.
+- The device ID is no longer needed. It is kept only so your entity IDs do not change.
+- If your saved username is not your account email, or your password changed,
+  Home Assistant shows a **Reconfigure / Re-authenticate** prompt for BLife under
+  **Settings → Devices & services**. Enter your BLife email and password there.
 
 ## Sensors
 
@@ -69,12 +79,17 @@ After configuration, the integration creates the following sensors:
 
 Each package in the list includes:
 - `package_id`: Unique package identifier
-- `code`: Pickup code for the concierge
-- `description`: Package description
-- `arrived_at`: Arrival timestamp
-- `status`: Current status (ready/collected)
-- `sender`: Package sender
-- `carrier`: Delivery carrier
+- `ref_number`: Package reference shown in the BLife app (the state of the "Last Package Ref" sensor)
+- `code`: Pickup code for the concierge (the access code; falls back to `ref_number` if none was issued)
+- `access_code`: Access code issued for collection
+- `latest_action`: Status: `pending`, `collected` or `archived`
+- `is_collection_required`: `true` while the package is waiting
+- `created_date`, `collected_date`, `latest_action_date`: Timestamps (UTC, ISO 8601)
+- `addressed_to_unit`: Unit the package is addressed to
+- `courier_name`, `tracking_number`, `locker_description`: Courier, tracking number and storage location, when the concierge recorded them
+- `sender_name`, `internal_number`: Not provided by the new backend (always empty)
+
+Details (access code, unit, courier, tracking, location) are fetched for waiting packages only.
 
 ## Example Automations
 
